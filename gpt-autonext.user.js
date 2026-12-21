@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GPT 自动继续助手
 // @namespace    https://github.com/Magic-Xun/gpt-autonext
-// @version      1.4.3
+// @version      1.4.4
 // @description  在指定 ChatGPT 对话内定时发送消息，支持首次附带推进约定、暂停、次数限制、发送确认和对话锁定。
 // @author       GPT (maintained by Magic-Xun)
 // @homepageURL  https://github.com/Magic-Xun/gpt-autonext
@@ -97,7 +97,7 @@
       </div>
       <div class="option"><label for="timing">发送模式</label><span class="help" tabindex="0" title="回复后计时：从本轮回复完成后开始等待，间隔为 0 时通过安全检查后立即继续。固定周期：从上次实际发送开始计时，间隔至少为 1 分钟，到期仍在生成则继续等待，不补发错过的周期。两种模式均须通过回复核验和安全检查。" aria-label="发送模式说明">?</span></div>
       <select id="timing" aria-label="发送模式"><option value="reply">回复后计时</option><option value="fixed">固定周期</option></select>
-      <div class="option"><label><input id="marker" type="checkbox" checked>识别停止标记</label><span class="help" tabindex="0" title="检测回复末尾的【任务完成】或【等待人工确认】后停止。关闭此项也会关闭首次附带约定。" aria-label="停止标记说明">?</span></div>
+      <div class="option"><label><input id="marker" type="checkbox" checked>识别停止标记</label><span class="help" tabindex="0" title="手动启动时忽略历史停止标记；首次发送成功后检测新回复末尾的【任务完成】或【等待人工确认】。关闭此项也会关闭首次附带约定。" aria-label="停止标记说明">?</span></div>
       <div class="option"><label><input id="first" type="checkbox" checked>首次附带约定</label><span class="help" tabindex="0" title="首次消息自动匹配发送内容；后续仅发送上方内容。预览实时更新。" aria-label="首次约定说明">?</span></div>
       <div class="option"><label><input id="immediate" type="checkbox" checked>立即发送首条</label><span class="help" tabindex="0" title="首次确认页面空闲后发送；后续按设定间隔发送。未勾选则首次也等待完整间隔。" aria-label="立即发送说明">?</span></div>
       <div class="option"><details id="previewDetails" style="flex:1;margin:0;min-width:0"><summary>预览首次发送内容</summary><div class="preview" id="preview"></div></details><span class="help" tabindex="0" title="仅绑定当前对话；生成中、有草稿或附件时等待；刷新后不自动运行。" aria-label="安全机制说明">?</span></div>
@@ -539,11 +539,15 @@ ${msg}
   const stopLabel = /^(?:Stop generating|Stop streaming|Stop response|Stop responding|Stop|停止生成|停止响应|停止回答|停止回复|停止思考|停止推理|停止生成回答|Stop thinking|Stop reasoning|停止)$/i;
   const labelsOf = el => ['aria-label','title','data-tooltip-content'].map(a=>(el.getAttribute(a)||'').trim()).filter(Boolean);
   function generating() {
-    const selectors = 'button[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"],button[aria-label="停止生成"],button[aria-label="停止响应"],[data-is-streaming="true"],form button[data-composer-stop],form button[data-composer-stop-button]';
-    if ([...document.querySelectorAll(selectors)].some(isVisible)) return true;
-    // Some layouts use accessible labels instead of data-testid.
-    const controls = [...document.querySelectorAll('form button,form [role="button"]')];
-    return controls.some(el=>isVisible(el)&&labelsOf(el).some(label=>stopLabel.test(label)));
+    // Only explicit generation controls in the native composer are stop signals.
+    // Completed analysis viewers and historical streaming attributes are not.
+    const forms = [...document.querySelectorAll('form')].filter(f=>isVisible(f) && (f.matches('[data-chatgpt-composer]') || f.contains(composer())));
+    return forms.some(form=>[...form.querySelectorAll('button,[role="button"]')].some(el=>{
+      if (!isVisible(el)) return false;
+      const labels=labelsOf(el);
+      if (labels.some(l=>/查看分析|查看思考|view analysis|show analysis|view reasoning|show reasoning/i.test(l))) return false;
+      return el.matches('[data-testid="stop-button"],[data-composer-stop],[data-composer-stop-button]') || labels.some(l=>stopLabel.test(l));
+    }));
   }
   function blocked(box) {
     // Unknown or changed composer structure: fail closed rather than click an unrelated button.
@@ -602,7 +606,7 @@ ${msg}
     say(reason); log(reason); render();
   }
   function markerFound() {
-    if (!S.marker) return false;
+    if (!S.marker || S.count === 0) return false;
     const el = replyForUser();
     if (!el) return false;
     // Only the last nonempty line; avoid triggering on a quoted example in the middle of an answer.
@@ -766,7 +770,7 @@ ${msg}
       }
       return JSON.stringify(d);
     };
-    const lines=['GPT AutoNext 1.4.3 diagnostic','routeRecognized='+isChat(),'readyState='+document.readyState,'accessibleRoots='+roots.length+' inaccessibleFrames='+inaccessibleFrames+' ownPanelExcluded='+ownRoots,'checks: '+diagnostic()];
+    const lines=['GPT AutoNext 1.4.4 diagnostic','routeRecognized='+isChat(),'readyState='+document.readyState,'accessibleRoots='+roots.length+' inaccessibleFrames='+inaccessibleFrames+' ownPanelExcluded='+ownRoots,'checks: '+diagnostic()];
     for(const {root:r,label} of roots) {
       lines.push('\nROOT '+label);
       for(const sel of selectors) {const nodes=[...r.querySelectorAll(sel)].filter(el=>el!==host);if(r===document||nodes.length)lines.push(sel+' = '+nodes.length);}
