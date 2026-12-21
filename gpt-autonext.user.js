@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GPT 自动继续助手
 // @namespace    https://github.com/Magic-Xun/gpt-autonext
-// @version      1.4.4
+// @version      1.4.6
 // @description  在指定 ChatGPT 对话内定时发送消息，支持首次附带推进约定、暂停、次数限制、发送确认和对话锁定。
 // @author       GPT (maintained by Magic-Xun)
 // @homepageURL  https://github.com/Magic-Xun/gpt-autonext
@@ -97,9 +97,9 @@
       </div>
       <div class="option"><label for="timing">发送模式</label><span class="help" tabindex="0" title="回复后计时：从本轮回复完成后开始等待，间隔为 0 时通过安全检查后立即继续。固定周期：从上次实际发送开始计时，间隔至少为 1 分钟，到期仍在生成则继续等待，不补发错过的周期。两种模式均须通过回复核验和安全检查。" aria-label="发送模式说明">?</span></div>
       <select id="timing" aria-label="发送模式"><option value="reply">回复后计时</option><option value="fixed">固定周期</option></select>
-      <div class="option"><label><input id="marker" type="checkbox" checked>识别停止标记</label><span class="help" tabindex="0" title="手动启动时忽略历史停止标记；首次发送成功后检测新回复末尾的【任务完成】或【等待人工确认】。关闭此项也会关闭首次附带约定。" aria-label="停止标记说明">?</span></div>
+      <div class="option"><label><input id="marker" type="checkbox" checked>识别停止标记</label><span class="help" tabindex="0" title="手动启动时忽略已完成的历史停止标记；提前启动时检测正在生成的回复及后续新回复正文末尾的【任务完成】或【等待人工确认】（允许后附文件卡片）。关闭此项也会关闭首次附带约定。" aria-label="停止标记说明">?</span></div>
       <div class="option"><label><input id="first" type="checkbox" checked>首次附带约定</label><span class="help" tabindex="0" title="首次消息自动匹配发送内容；后续仅发送上方内容。预览实时更新。" aria-label="首次约定说明">?</span></div>
-      <div class="option"><label><input id="immediate" type="checkbox" checked>立即发送首条</label><span class="help" tabindex="0" title="首次确认页面空闲后发送；后续按设定间隔发送。未勾选则首次也等待完整间隔。" aria-label="立即发送说明">?</span></div>
+      <div class="option"><label><input id="immediate" type="checkbox" checked>立即发送首条</label><span class="help" tabindex="0" title="可以在回复生成时提前启动并跟随，确认回复结束及页面空闲后发送。未勾选则回复结束后等待完整间隔。" aria-label="立即发送说明">?</span></div>
       <div class="option"><details id="previewDetails" style="flex:1;margin:0;min-width:0"><summary>预览首次发送内容</summary><div class="preview" id="preview"></div></details><span class="help" tabindex="0" title="仅绑定当前对话；生成中、有草稿或附件时等待；刷新后不自动运行。" aria-label="安全机制说明">?</span></div>
       <div class="stats">
         <div class="two"><div><div class="muted">已确认发送</div><strong id="count">0 / 12</strong></div><div><div class="muted">下次发送</div><strong id="clock">--:--</strong></div></div>
@@ -114,7 +114,7 @@
   document.body.appendChild(host);
   const $ = id => root.getElementById(id);
   const S = {mode:'idle', path:'', message:'', firstMessage:'', interval:0, timing:'reply', max:12, count:0, due:0,
-    remaining:0, marker:true, busy:false, epoch:0, lastUser:null, lastAssistant:null, awaitingReply:false, previousAssistant:null, replyWaitSince:0, replyIdleSince:0, remountSince:0, scrollTarget:null, followResult:"未开始", pending:null, note:'未启动', cleanSince:0};
+    remaining:0, marker:true, startupReply:false, firstDelay:0, busy:false, epoch:0, lastUser:null, lastAssistant:null, awaitingReply:false, previousAssistant:null, replyWaitSince:0, replyIdleSince:0, remountSince:0, scrollTarget:null, followResult:"未开始", pending:null, note:'未启动', cleanSince:0};
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const isVisible = el => !!(el && el.isConnected && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
   // Lock the complete route, including query/hash for alternative conversation routes.
@@ -252,7 +252,7 @@
        (!before.ids.size || !now.ids.size)) return {ok:true,reason:'新回复节点及正文已更新'};
     return {ok:false,reason:'回复已出现，但尚不能与发送前的回复区分'};
   }
-  // Follow the transcript only after our own send. Never click arbitrary arrows,
+  // Follow the transcript after our own send or during an explicitly armed existing reply. Never click arbitrary arrows,
   // scroll previews, or scroll the assistant's own controls.
   function followLatest() {
     if (S.mode!=='running' || path()!==S.path || conflictingWindow()) return false;
@@ -584,7 +584,7 @@ ${msg}
     $('count').textContent = `${S.count} / ${active || S.count ? S.max : ($('max').value || 12)}`;
     const ms = S.mode === 'paused' ? S.remaining : S.due - Date.now();
     const sec = Math.max(0, Math.ceil(ms / 1000));
-    $('clock').textContent = !active ? '--:--' : S.pending ? '确认中' : S.awaitingReply && (S.timing==='reply' || ms<=0) ? '待回复' : `${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`;
+    $('clock').textContent = !active ? '--:--' : S.pending ? '确认中' : S.awaitingReply && (S.count===0 || S.timing==='reply' || ms<=0) ? '待回复' : `${String(Math.floor(sec/60)).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`;
     syncBubble();
   }
   function syncBubble() {
@@ -601,33 +601,108 @@ ${msg}
     bubble.setAttribute('aria-label',`自动继续助手：${description}，${action}`);
   }
   function stop(reason='已手动停止') {
-    S.mode = 'idle'; S.epoch++; S.cleanSince=0; S.awaitingReply=false; S.replyIdleSince=0; S.remountSince=0; S.scrollTarget=null;
+    S.mode = 'idle'; S.epoch++; S.cleanSince=0; S.awaitingReply=false; S.startupReply=false; S.replyIdleSince=0; S.remountSince=0; S.scrollTarget=null;
     if (S.pending) { reason += '（上一条已点击发送，但未完成核验，请检查对话）'; S.pending=null; }
     say(reason); log(reason); render();
   }
+  // Only strip trailing, structurally identifiable UI from the marker check.
+  // Keep textOf() unchanged for message/response identity and send verification.
+  const stopMarkerLine = /^(?:【任务完成】|【等待人工确认】)$/;
+  const markerLines = text => text.split('\n').map(line=>line.trim().replace(/[^\S\r\n]+/g,' ')).filter(Boolean);
+  const fileNameLabel = /^[^\r\n<>:：/\\!?！？。]{1,240}\.(?:zip|7z|rar|tar|gz|bz2|xz|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|json|ya?ml|xml|html?|js|ts|py|sh|log|png|jpe?g|webp|svg|gif|mp[34]|wav|webm|cif|vasp|out)$/i;
+  const viewerLabel = /^(?:查看分析|查看思考|查看推理|View analysis|Show analysis|View reasoning|Show reasoning)$/i;
+  function markerTextScope(el) {
+    return (el.matches('[data-chatgpt-assistant-response]') ? el.querySelector('[data-response-body]') : null) ||
+      el.querySelector('[data-message-author-role], [data-message-content]') || el;
+  }
+  function trailingMarkerUI(el,scope) {
+    for(let node=el; node && node!==scope; node=node.parentElement) {
+      if(!node.matches('a,button,[role="button"],[role="link"],[data-file-card],[data-attachment-card],[data-download-card],[data-testid="file-card"],[data-testid="download-file"],[data-testid="attachment-card"]')) continue;
+      const lines=markerLines(node.innerText || '');
+      if(!lines.length) continue;
+      const label=lines.join(' ');
+      const semantic=labelsOf(node);
+      // Never hide a quoted example or code block, or an inline hyperlink in prose.
+      if(node.closest('pre,code,blockquote')) continue;
+      if(semantic.some(x=>viewerLabel.test(x)) && (viewerLabel.test(label) || label==='</>')) return node;
+      if(viewerLabel.test(label) && node.matches('button,[role="button"]')) return node;
+      // Match a real file-style control, not a bare filename in a paragraph.
+      // A download URI or attribute is stronger evidence; the filename-only
+      // interactive fallback covers file cards implemented as buttons.
+      const href=node.getAttribute('href') || '';
+      const explicitDownload=node.hasAttribute('download') || /^sandbox:\/|^blob:|\/backend-api\/(?:files|estuary)\//i.test(href) ||
+        /\.(?:zip|7z|rar|pdf|docx?|xlsx?|pptx?|csv|txt|md|json|js|py|png|jpe?g)(?:[?#].*)?$/i.test(href) ||
+        semantic.some(x=>/^(?:Download(?: file)?(?:[: ]|$)|下载(?:文件)?(?:[:： ]|$))/i.test(x)) ||
+        node.matches('[data-file-card],[data-attachment-card],[data-download-card],[data-testid="file-card"],[data-testid="download-file"],[data-testid="attachment-card"]');
+      const fileLabel=lines.length===1 && fileNameLabel.test(label);
+      if(!fileLabel && !(explicitDownload && lines.length===2 && fileNameLabel.test(lines[0]) && /^(?:下载|Download|\d+(?:\.\d+)?\s*(?:B|KB|MB|GB|KiB|MiB))$/i.test(lines[1]))) continue;
+      // Ordinary links to file names are accepted only with explicit download
+      // evidence; buttons may represent native generated-file cards.
+      if(!explicitDownload && !node.matches('button,[role="button"]')) continue;
+      // Reject inline controls accompanied by other prose in their immediate
+      // paragraph. A standalone attachment on a separate line may be skipped.
+      const paragraph=node.closest('p,li,td,th,h1,h2,h3,h4,h5,h6');
+      if(paragraph && paragraph!==scope && markerLines(paragraph.innerText || '').join(' ')!==label) continue;
+      return node;
+    }
+    return null;
+  }
+  function terminalStopMarker(el) {
+    if(!el) return false;
+    const scope=markerTextScope(el);
+    const lines=markerLines(scope.innerText || scope.textContent || '');
+    if(stopMarkerLine.test(lines.at(-1) || '')) return true;
+    if(!lines.some(line=>stopMarkerLine.test(line))) return false;
+    // Reverse DOM order: only remove UI whose text is truly at the end,
+    // and only if all of its rendered lines match the actual text suffix.
+    const walker=document.createTreeWalker(scope,NodeFilter.SHOW_TEXT);
+    const tail=[];
+    for(let node=walker.nextNode();node;node=walker.nextNode()) {
+      if(!node.nodeValue.trim() || !isVisible(node.parentElement)) continue;
+      const range=document.createRange();
+      range.selectNodeContents(node);
+      if(!range.getClientRects().length) continue;
+      tail.push(node);
+    }
+    const removed=new Set();
+    for(let i=tail.length-1;i>=0;i--) {
+      const ui=trailingMarkerUI(tail[i].parentElement,scope);
+      if(!ui) break;
+      if(removed.has(ui)) continue;
+      const uiLines=markerLines(ui.innerText || '');
+      if(!uiLines.length || uiLines.length>lines.length ||
+        !uiLines.every((line,j)=>line===lines[lines.length-uiLines.length+j])) break;
+      lines.splice(lines.length-uiLines.length,uiLines.length);
+      removed.add(ui);
+    }
+    return removed.size>0 && stopMarkerLine.test(lines.at(-1) || '');
+  }
   function markerFound() {
-    if (!S.marker || S.count === 0) return false;
-    const el = replyForUser();
-    if (!el) return false;
-    // Only the last nonempty line; avoid triggering on a quoted example in the middle of an answer.
-    const lines = textOf(el).split('\n').map(x=>x.trim()).filter(Boolean);
-    return /^(?:【任务完成】|【等待人工确认】)$/.test(lines.at(-1) || '');
+    if (!S.marker || (S.count === 0 && !S.startupReply)) return false;
+    return terminalStopMarker(replyForUser());
   }
   function start() {
     if (S.busy || S.mode !== 'idle') return;
     const user = turn('user'), assistant = turn('assistant');
     if (!isChat()) {say('未识别到独立对话网址，暂不启动。'+diagnostic());log(diagnostic());return;}
-    if (!user || !assistant) {say('仍缺少可核验的用户消息或助手消息，为防误发暂不启动。请使用详细诊断。'+diagnostic());log(diagnostic());return;}
-    if (!composer() && !generating()) {say('未识别到唯一可编辑的对话表单输入框，暂不启动。'+diagnostic());log(diagnostic());return;}
+    // A user turn can already be present while the assistant's first token is
+    // still pending. Bind that user; never bind an older reply as the new one.
+    const activeGeneration=generating();
+    if (!user || key(user)===null) {say('仍缺少可核验的用户消息，为防误发暂不启动。请使用详细诊断。'+diagnostic());log(diagnostic());return;}
+    const startupReply=activeGeneration || !replyForUser(user);
+    if (!assistant && !startupReply) {say('仍缺少可核验的助手消息，为防误发暂不启动。'+diagnostic());log(diagnostic());return;}
+    if (!composer() && !activeGeneration) {say('未识别到唯一可编辑的对话表单输入框，暂不启动。'+diagnostic());log(diagnostic());return;}
     const timing=$('timing').value, min = Number($('minutes').value), max = Number($('max').value), msg = normalize($('message').value);
     if (!msg || !$('minutes').value.trim() || !Number.isInteger(min) || min<(timing==='fixed'?1:0) || min>1440 || !Number.isInteger(max) || max<1 || max>100) {say('请输入非空消息、'+(timing==='fixed'?'1':'0')+'–1440 分钟和 1–100 次的整数。');return;}
-    Object.assign(S,{mode:'running',path:path(),message:msg,firstMessage:makeFirstMessage(msg,$('marker').checked && $('first').checked),interval:min*60000,timing,max,count:0,due:Date.now()+($('immediate').checked ? 0 : min*60000),remaining:0,marker:$('marker').checked,lastUser:key(user),lastAssistant:user?null:key(assistant),awaitingReply:false,previousAssistant:null,replyWaitSince:0,replyIdleSince:0,remountSince:0,scrollTarget:null,followResult:"未开始",pending:null,cleanSince:0,epoch:S.epoch+1});
-    say($('immediate').checked?'已启动，确认页面空闲后发送首条消息':'已启动，等待首次发送');log($('immediate').checked?'首条发送模式：立即（需通过安全检查）':'首条发送模式：等待设定间隔');log(timing==='fixed'?'发送模式：固定周期':'发送模式：回复后计时');log(user?'已绑定当前对话':'未显示用户消息，已绑定助手消息作为备用锚点');log(diagnostic());render();
+    const firstDelay=$('immediate').checked ? 0 : min*60000;
+    Object.assign(S,{mode:'running',path:path(),message:msg,firstMessage:makeFirstMessage(msg,$('marker').checked && $('first').checked),interval:min*60000,timing,max,count:0,due:startupReply?0:Date.now()+firstDelay,remaining:0,marker:$('marker').checked,startupReply,firstDelay,lastUser:key(user),lastAssistant:null,awaitingReply:startupReply,previousAssistant:null,replyWaitSince:0,replyIdleSince:0,remountSince:0,scrollTarget:null,followResult:"未开始",pending:null,cleanSince:0,epoch:S.epoch+1});
+    say(startupReply?'已提前启动，自动跟随当前回复，等待生成结束':$('immediate').checked?'已启动，确认页面空闲后发送首条消息':'已启动，等待首次发送');
+    if(startupReply) {log('提前启动：当前回复不计入发送次数，回复结束后开始首次发送流程');followLatest();}log($('immediate').checked?'首条发送模式：立即（需通过安全检查）':'首条发送模式：等待设定间隔');log(timing==='fixed'?'发送模式：固定周期':'发送模式：回复后计时');log(user?'已绑定当前对话':'未显示用户消息，已绑定助手消息作为备用锚点');log(diagnostic());render();
   }
   function pause() {
     if (S.busy || S.pending) return;
-    if (S.mode === 'running') {S.remaining=S.awaitingReply&&S.timing==='reply'?S.interval:Math.max(0,S.due-Date.now());S.mode='paused';S.cleanSince=0;S.replyWaitSince=0;S.replyIdleSince=0;S.remountSince=0;say(S.awaitingReply&&S.timing==='reply'?'已暂停；回复确认后再开始计时':'已暂停，剩余计时已保留');}
-    else if(S.mode === 'paused') {if(path()!==S.path || !historyMatches()){stop('对话内容或地址已改变，请重新启动');return;}S.due=S.awaitingReply&&S.timing==='reply'?0:Date.now()+S.remaining;S.mode='running';say(S.awaitingReply?'已继续跟随本轮回复':'已继续计时');}
+    if (S.mode === 'running') {S.remaining=S.awaitingReply&&S.count===0?S.firstDelay:S.awaitingReply&&S.timing==='reply'?S.interval:Math.max(0,S.due-Date.now());S.mode='paused';S.cleanSince=0;S.replyWaitSince=0;S.replyIdleSince=0;S.remountSince=0;say(S.awaitingReply&&(S.count===0||S.timing==='reply')?'已暂停；回复确认后再开始计时':'已暂停，剩余计时已保留');}
+    else if(S.mode === 'paused') {if(path()!==S.path || !historyMatches()){stop('对话内容或地址已改变，请重新启动');return;}S.due=S.awaitingReply&&(S.count===0||S.timing==='reply')?0:Date.now()+S.remaining;S.mode='running';say(S.awaitingReply?'已继续跟随本轮回复':'已继续计时');}
     render();
   }
   async function submit(box) {
@@ -637,7 +712,7 @@ ${msg}
     const expected=nextMessage();
     let clicked=false, inserted=false;
     try {
-      if (S.mode!=='running' || path()!==S.path || generating() || blocked(box) || draft(box) || !historyMatches() || !replyAfterUser() || !modernIdle(box)) return;
+      if (S.mode!=='running' || S.awaitingReply || path()!==S.path || generating() || blocked(box) || draft(box) || !historyMatches() || !replyAfterUser() || !modernIdle(box)) return;
       box.focus({preventScroll:true});
       if (box instanceof HTMLTextAreaElement) {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,expected);
@@ -680,7 +755,7 @@ ${msg}
       if(current && current!==S.pending.old){
         const confirmed=verifySentUser(user,S.pending);
         if(confirmed){
-          S.lastUser=current; S.lastAssistant=null; S.previousAssistant=S.pending.assistantBefore; S.awaitingReply=true; S.replyWaitSince=0; S.replyIdleSince=0; S.remountSince=0; S.due=S.timing==='fixed'?S.pending.sentAt+S.interval:0; S.pending=null; S.count++;
+          S.lastUser=current; S.lastAssistant=null; S.previousAssistant=S.pending.assistantBefore; S.awaitingReply=true; S.replyWaitSince=0; S.replyIdleSince=0; S.remountSince=0; S.due=S.timing==='fixed'?S.pending.sentAt+S.interval:0; S.pending=null; S.count++; S.startupReply=false;
           log(`确认发送 ${S.count}/${S.max}${S.count===1 && S.firstMessage!==S.message?'（含首次约定）':''}${confirmed==='collapsed'?'（折叠预览＋新消息ID＋输入框清空）':''}`);
           say(S.timing==='fixed'?'发送已确认，跟随本轮回复；固定周期计时中':'发送已确认，跟随本轮回复；回复结束后开始计时');render();return;
         }
@@ -701,7 +776,15 @@ ${msg}
     }
     S.remountSince=0;
     if(S.mode==='paused') return;
-    if(generating()){S.cleanSince=0;S.replyWaitSince=0;S.replyIdleSince=0;say(S.awaitingReply?'GPT 正在生成，自动跟随最新回复':'GPT 正在生成，等待回答结束');return;}
+    if(generating()){
+      if(S.count===0 && !S.awaitingReply) {
+        S.startupReply=true; S.awaitingReply=true; S.previousAssistant=null; S.due=0;
+        log('首次发送前发现当前回复仍在生成；切换到提前启动等待状态');
+        followLatest();
+      }
+      S.cleanSince=0;S.replyWaitSince=0;S.replyIdleSince=0;
+      say(S.awaitingReply?'GPT 正在生成，自动跟随最新回复':'GPT 正在生成，等待回答结束');return;
+    }
     if(S.awaitingReply){
       const box=composer();
       if(!box || !modernIdle(box) || blocked(box) || draft(box)) {S.cleanSince=0;S.replyWaitSince=0;S.replyIdleSince=0;say('等待本轮回复及输入框恢复空闲');return;}
@@ -715,12 +798,19 @@ ${msg}
       }
       if(!S.replyIdleSince) S.replyIdleSince=Date.now();
       if(Date.now()-S.replyIdleSince<3000){say('已找到本轮回复，确认生成结束中');return;}
+      const initial=S.count===0 && S.startupReply;
       S.awaitingReply=false;S.replyWaitSince=0;S.replyIdleSince=0;
-      log('本轮回复已识别：'+evidence.reason);
+      log((initial?'提前启动时等待的回复已结束：':'本轮回复已识别：')+evidence.reason);
       if(markerFound()){stop('检测到任务完成或人工确认标记');return;}
       if(S.count>=S.max){stop('已达到最大发送次数，本轮回复已结束');return;}
-      if(S.timing==='reply') S.due=Date.now()+S.interval;
-      S.cleanSince=0;log(S.timing==='fixed'?'本轮回复已结束，检查固定周期剩余时间':'本轮回复已结束，开始下一轮倒计时');
+      if(initial) {
+        S.due=Date.now()+S.firstDelay;
+        S.cleanSince=0;
+        log(S.firstDelay===0?'当前回复结束；等待安全检查后发送首条':'当前回复结束；开始首次发送倒计时');
+      } else {
+        if(S.timing==='reply') S.due=Date.now()+S.interval;
+        S.cleanSince=0;log(S.timing==='fixed'?'本轮回复已结束，检查固定周期剩余时间':'本轮回复已结束，开始下一轮倒计时');
+      }
     }
     if(!replyAfterUser()){S.cleanSince=0;say('等待最后一条用户消息对应的助手回复');return;}
     if(markerFound()){stop('检测到任务完成或人工确认标记');return;}
@@ -770,7 +860,7 @@ ${msg}
       }
       return JSON.stringify(d);
     };
-    const lines=['GPT AutoNext 1.4.4 diagnostic','routeRecognized='+isChat(),'readyState='+document.readyState,'accessibleRoots='+roots.length+' inaccessibleFrames='+inaccessibleFrames+' ownPanelExcluded='+ownRoots,'checks: '+diagnostic()];
+    const lines=['GPT AutoNext 1.4.6 diagnostic','routeRecognized='+isChat(),'readyState='+document.readyState,'accessibleRoots='+roots.length+' inaccessibleFrames='+inaccessibleFrames+' ownPanelExcluded='+ownRoots,'checks: '+diagnostic()];
     for(const {root:r,label} of roots) {
       lines.push('\nROOT '+label);
       for(const sel of selectors) {const nodes=[...r.querySelectorAll(sel)].filter(el=>el!==host);if(r===document||nodes.length)lines.push(sel+' = '+nodes.length);}
